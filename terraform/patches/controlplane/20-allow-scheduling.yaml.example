@@ -1,0 +1,3 @@
+# Umbenennen in *.yaml, um Workloads auch auf Control-Planes zu erlauben (kleine Cluster).
+cluster:
+  allowSchedulingOnControlPlanes: true

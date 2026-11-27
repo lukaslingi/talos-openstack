@@ -1,0 +1,12 @@
+[Global]
+auth-url={{ vault_os_auth_url }}
+region={{ vault_os_region_name }}
+application-credential-id={{ vault_ccm_application_credential_id }}
+application-credential-secret={{ vault_ccm_application_credential_secret }}
+{% if ccm_loadbalancer_config | length > 0 %}
+
+[LoadBalancer]
+{% for key, value in ccm_loadbalancer_config.items() %}
+{{ key }}={{ value }}
+{% endfor %}
+{% endif %}

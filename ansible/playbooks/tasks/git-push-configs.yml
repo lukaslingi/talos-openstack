@@ -1,0 +1,21 @@
+- name: Generierte Configs committen und pushen
+  ansible.builtin.shell:
+    executable: /bin/bash
+    chdir: "{{ repo_root }}"
+    cmd: |
+      set -euo pipefail
+      git add "{{ cluster_info_file }}" "{{ cluster_secrets_file }}"
+      if git diff --cached --quiet; then
+        echo "unchanged"; exit 0
+      fi
+      git -c user.name="woodpecker-ci" -c user.email="woodpecker-ci@invalid" \
+        commit -m "chore({{ tf_environment }}): update cluster configs [skip ci]"
+      git fetch "$PUSH_URL" "{{ git_branch }}"
+      git rebase FETCH_HEAD
+      git push "$PUSH_URL" "HEAD:{{ git_branch }}"
+      echo "pushed"
+  environment:
+    PUSH_URL: "{{ git_remote_url | regex_replace('^https://', 'https://x-access-token:' ~ vault_git_push_token ~ '@') }}"
+  register: git_push
+  changed_when: "'pushed' in git_push.stdout"
+  no_log: true # Token steht in der URL

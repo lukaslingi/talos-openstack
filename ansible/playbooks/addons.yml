@@ -1,0 +1,95 @@
+# Add-ons im Cluster ausrollen (läuft nach jedem Apply).
+#   ansible-playbook playbooks/addons.yml
+- name: Talos-Cluster – Add-ons
+  hosts: localhost
+  gather_facts: false
+
+  tasks:
+    - name: kubeconfig vorhanden?
+      ansible.builtin.assert:
+        that: talos_kubeconfig is defined
+        fail_msg: "cluster_secrets.yml fehlt – zuerst playbooks/infra.yml -e tf_action=apply ausführen"
+
+    - name: Temporäre kubeconfig anlegen
+      ansible.builtin.tempfile:
+        state: file
+        suffix: .kubeconfig
+      register: kube_tmp
+
+    - name: Add-ons ausrollen
+      block:
+        - name: kubeconfig schreiben
+          ansible.builtin.copy:
+            dest: "{{ kube_tmp.path }}"
+            content: "{{ talos_kubeconfig }}"
+            mode: "0600"
+          no_log: true
+
+        - name: cloud-config-Secret für CCM / Cinder-CSI
+          kubernetes.core.k8s:
+            kubeconfig: "{{ kube_tmp.path }}"
+            state: present
+            definition:
+              apiVersion: v1
+              kind: Secret
+              metadata:
+                name: cloud-config
+                namespace: kube-system
+              type: Opaque
+              stringData:
+                cloud.conf: "{{ lookup('ansible.builtin.template', 'cloud.conf.j2') }}"
+          no_log: true
+          when: addons_openstack_ccm | bool or addons_cinder_csi | bool
+
+        - name: OpenStack Cloud Controller Manager
+          kubernetes.core.helm:
+            kubeconfig: "{{ kube_tmp.path }}"
+            name: openstack-ccm
+            chart_ref: openstack-cloud-controller-manager
+            chart_repo_url: https://kubernetes.github.io/cloud-provider-openstack
+            release_namespace: kube-system
+            wait: true
+            values:
+              secret:
+                enabled: true
+                create: false
+                name: cloud-config
+              cluster:
+                name: "{{ cluster_info.cluster_name }}"
+          when: addons_openstack_ccm | bool
+
+        - name: Cinder-CSI
+          kubernetes.core.helm:
+            kubeconfig: "{{ kube_tmp.path }}"
+            name: cinder-csi
+            chart_ref: openstack-cinder-csi
+            chart_repo_url: https://kubernetes.github.io/cloud-provider-openstack
+            release_namespace: kube-system
+            wait: true
+            values:
+              secret:
+                enabled: true
+                create: false
+                name: cloud-config
+          when: addons_cinder_csi | bool
+
+        - name: Weitere Helm-Releases
+          kubernetes.core.helm:
+            kubeconfig: "{{ kube_tmp.path }}"
+            name: "{{ item.name }}"
+            chart_ref: "{{ item.chart }}"
+            chart_repo_url: "{{ item.repo }}"
+            chart_version: "{{ item.version | default(omit) }}"
+            release_namespace: "{{ item.namespace }}"
+            create_namespace: true
+            wait: true
+            values: "{{ item.values | default({}) }}"
+          loop: "{{ addons_helm_releases }}"
+          loop_control:
+            label: "{{ item.name }}"
+
+      always:
+        - name: Temporäre kubeconfig löschen
+          ansible.builtin.file:
+            path: "{{ kube_tmp.path }}"
+            state: absent

@@ -1,0 +1,21 @@
+# Terraform
+.terraform/
+*.tfstate
+*.tfstate.*
+*.tfplan
+tfplan
+crash.log
+override.tf
+override.tf.json
+*_override.tf
+
+# Niemals unverschlüsselte Cluster-Zugänge oder Vault-Passwörter committen
+/talosconfig
+/kubeconfig
+*.kubeconfig
+*.talosconfig
+.vault_pass*
+vault-password*
+
+# Ansible
+*.retry

@@ -1,0 +1,22 @@
+- name: "Talos-Version auf {{ node }} lesen"
+  ansible.builtin.command:
+    cmd: talosctl --talosconfig {{ talos_tmp.path }} -n {{ node }} read /etc/os-release
+  register: node_os_release
+  changed_when: false
+
+- name: "{{ node }} upgraden"
+  when: force_upgrade | bool or ('VERSION_ID=' ~ upgrade_target_version) not in node_os_release.stdout
+  block:
+    - name: "talosctl upgrade {{ node }}"
+      ansible.builtin.command:
+        cmd: >-
+          talosctl --talosconfig {{ talos_tmp.path }} -n {{ node }}
+          upgrade --image {{ upgrade_image }} --wait --timeout 20m
+      changed_when: true
+
+    - name: Cluster-Health abwarten
+      ansible.builtin.command:
+        cmd: >-
+          talosctl --talosconfig {{ talos_tmp.path }} -n {{ cluster_info.controlplane_ips[0] }}
+          health --wait-timeout 15m
+      changed_when: false

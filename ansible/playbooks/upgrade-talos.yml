@@ -1,0 +1,44 @@
+# Rolling-Upgrade von Talos, Node für Node.
+# Vorher talos_version in terraform.tfvars erhöhen und infra.yml (apply) laufen lassen –
+# dadurch stehen neues Image und Installer in cluster_info.yml.
+#
+#   ansible-playbook playbooks/upgrade-talos.yml
+#   ansible-playbook playbooks/upgrade-talos.yml -e force_upgrade=true   # z. B. nach Schematic-Änderung
+- name: Talos-Upgrade
+  hosts: localhost
+  gather_facts: false
+
+  vars:
+    force_upgrade: false
+    upgrade_image: "{{ cluster_info.installer_image }}"
+    upgrade_target_version: "{{ cluster_info.talos_version }}"
+    # erst Control-Planes, dann Worker
+    upgrade_nodes: "{{ cluster_info.controlplane_ips + cluster_info.worker_ips }}"
+
+  tasks:
+    - name: Temporäre talosconfig anlegen
+      ansible.builtin.tempfile:
+        state: file
+        suffix: .talosconfig
+      register: talos_tmp
+
+    - name: Nodes upgraden
+      block:
+        - name: talosconfig schreiben
+          ansible.builtin.copy:
+            dest: "{{ talos_tmp.path }}"
+            content: "{{ talos_talosconfig }}"
+            mode: "0600"
+          no_log: true
+
+        - name: Node upgraden
+          ansible.builtin.include_tasks: tasks/upgrade-node.yml
+          loop: "{{ upgrade_nodes }}"
+          loop_control:
+            loop_var: node
+
+      always:
+        - name: Temporäre talosconfig löschen
+          ansible.builtin.file:
+            path: "{{ talos_tmp.path }}"
+            state: absent

@@ -1,0 +1,24 @@
+# Vorlage für ansible/inventories/<env>/group_vars/all/vault.yml
+#
+#   cp ansible/vault.example.yml ansible/inventories/prod/group_vars/all/vault.yml
+#   # Werte eintragen, dann:
+#   ansible-vault encrypt ansible/inventories/prod/group_vars/all/vault.yml
+#
+# Die Datei wird NUR verschlüsselt committet (Pipeline prüft das mit ci/check-vault.sh).
+
+# OpenStack-Zugang für Terraform (openstack application credential create ...)
+vault_os_auth_url: https://keystone.example.com:5000/v3
+vault_os_region_name: RegionOne
+vault_os_application_credential_id: CHANGE_ME
+vault_os_application_credential_secret: CHANGE_ME
+
+# S3-Zugang zum Terraform-State (openstack ec2 credentials create)
+vault_state_s3_access_key: CHANGE_ME
+vault_state_s3_secret_key: CHANGE_ME
+
+# Token mit Schreibrecht auf das Repo, damit die Pipeline die verschlüsselten Configs pushen kann
+vault_git_push_token: CHANGE_ME
+
+# Eigene, eingeschränkte Application Credential für CCM / Cinder-CSI im Cluster
+vault_ccm_application_credential_id: CHANGE_ME
+vault_ccm_application_credential_secret: CHANGE_ME

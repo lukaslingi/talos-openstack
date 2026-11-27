@@ -1,0 +1,59 @@
+# Terraform für den Talos-Cluster ausführen.
+#   plan : ansible-playbook playbooks/infra.yml -e tf_action=plan
+#   apply: ansible-playbook playbooks/infra.yml -e tf_action=apply
+# Nach dem Apply werden talosconfig, kubeconfig, Machine-Secrets und Machine-Configs
+# mit Ansible Vault verschlüsselt nach group_vars/all/cluster_secrets.yml geschrieben.
+- name: Talos auf OpenStack – Terraform
+  hosts: localhost
+  gather_facts: false
+
+  vars:
+    tf_action: plan
+    tf_var_file: "environments/{{ tf_environment }}/terraform.tfvars"
+    tf_backend_file: "environments/{{ tf_environment }}/backend.hcl"
+
+  environment: "{{ terraform_env }}"
+
+  tasks:
+    - name: Aktion prüfen
+      ansible.builtin.assert:
+        that: tf_action in ['plan', 'apply']
+        fail_msg: "tf_action muss plan oder apply sein"
+
+    - name: terraform init
+      ansible.builtin.command:
+        cmd: terraform init -no-color -reconfigure -backend-config={{ tf_backend_file }}
+        chdir: "{{ tf_dir }}"
+      changed_when: false
+
+    - name: terraform validate
+      ansible.builtin.command:
+        cmd: terraform validate -no-color
+        chdir: "{{ tf_dir }}"
+      changed_when: false
+
+    - name: terraform plan
+      ansible.builtin.command:
+        cmd: >-
+          terraform plan -no-color -lock-timeout=10m -detailed-exitcode
+          -var-file={{ tf_var_file }} -out=tfplan
+        chdir: "{{ tf_dir }}"
+      register: tf_plan
+      failed_when: tf_plan.rc == 1
+      changed_when: tf_plan.rc == 2
+
+    - name: Plan anzeigen
+      ansible.builtin.debug:
+        msg: "{{ tf_plan.stdout_lines | select('search', '^\\s*([#~+-]|Plan:|No changes)') | list }}"
+
+    - name: terraform apply
+      ansible.builtin.command:
+        cmd: terraform apply -no-color -lock-timeout=10m tfplan
+        chdir: "{{ tf_dir }}"
+      when:
+        - tf_action == 'apply'
+        - tf_plan.rc == 2
+
+    - name: Cluster-Configs ablegen
+      ansible.builtin.include_tasks: tasks/store-cluster-configs.yml
+      when: tf_action == 'apply'

@@ -1,0 +1,82 @@
+# Terraform-Outputs lesen und ablegen:
+#   cluster_info.yml    – Klartext (IPs, Versionen, Image)
+#   cluster_secrets.yml – Ansible Vault (talosconfig, kubeconfig, Secrets, Machine-Configs)
+# Die Vault-Datei wird nur neu verschlüsselt, wenn sich der Inhalt geändert hat,
+# damit nicht jeder Lauf einen neuen Commit erzeugt.
+
+- name: Terraform-Outputs lesen
+  ansible.builtin.command:
+    cmd: terraform output -no-color -json
+    chdir: "{{ tf_dir }}"
+  register: tf_output_raw
+  changed_when: false
+  no_log: true
+
+- name: Outputs parsen
+  ansible.builtin.set_fact:
+    tf_out: "{{ tf_output_raw.stdout | from_json }}"
+  no_log: true
+
+- name: cluster_info.yml schreiben (Klartext)
+  ansible.builtin.copy:
+    dest: "{{ cluster_info_file }}"
+    mode: "0644"
+    content: |
+      # Automatisch von playbooks/infra.yml erzeugt – nicht von Hand bearbeiten.
+      {{ {'cluster_info': tf_out.cluster_info.value} | to_nice_yaml(indent=2) }}
+
+- name: Neue Secret-Werte zusammenstellen
+  ansible.builtin.set_fact:
+    cluster_secrets_new:
+      talos_talosconfig: "{{ tf_out.talosconfig.value }}"
+      talos_kubeconfig: "{{ tf_out.kubeconfig.value }}"
+      talos_machine_secrets: "{{ tf_out.machine_secrets.value }}"
+      talos_controlplane_config: "{{ tf_out.controlplane_machine_configuration.value }}"
+      talos_worker_config: "{{ tf_out.worker_machine_configuration.value }}"
+    # bisherige Werte (aus der vorhandenen, beim Start geladenen cluster_secrets.yml)
+    cluster_secrets_old:
+      talos_talosconfig: "{{ talos_talosconfig | default('') }}"
+      talos_kubeconfig: "{{ talos_kubeconfig | default('') }}"
+      talos_machine_secrets: "{{ talos_machine_secrets | default('') }}"
+      talos_controlplane_config: "{{ talos_controlplane_config | default('') }}"
+      talos_worker_config: "{{ talos_worker_config | default('') }}"
+  no_log: true
+
+- name: cluster_secrets.yml neu verschlüsseln
+  when: cluster_secrets_new != cluster_secrets_old
+  block:
+    - name: Temporäre Datei anlegen
+      ansible.builtin.tempfile:
+        state: file
+        suffix: .yml
+      register: secrets_tmp
+
+    - name: Klartext in temporäre Datei schreiben
+      ansible.builtin.copy:
+        dest: "{{ secrets_tmp.path }}"
+        mode: "0600"
+        # !unsafe: Inhalte nie als Jinja-Template auswerten; JSON-Strings sind gültiges YAML
+        content: |
+          # Automatisch von playbooks/infra.yml erzeugt – nicht von Hand bearbeiten.
+          {% for key, value in cluster_secrets_new.items() %}
+          {{ key }}: !unsafe {{ value | to_json }}
+          {% endfor %}
+      no_log: true
+
+    - name: Mit Ansible Vault verschlüsseln
+      ansible.builtin.shell:
+        cmd: >-
+          rm -f "{{ cluster_secrets_file }}" &&
+          ansible-vault encrypt --output "{{ cluster_secrets_file }}" "{{ secrets_tmp.path }}"
+      changed_when: true
+
+  always:
+    - name: Temporäre Datei löschen
+      ansible.builtin.file:
+        path: "{{ secrets_tmp.path }}"
+        state: absent
+      when: secrets_tmp.path is defined
+
+- name: Änderungen committen und pushen
+  ansible.builtin.include_tasks: "{{ playbook_dir }}/tasks/git-push-configs.yml"
+  when: git_push_configs | bool

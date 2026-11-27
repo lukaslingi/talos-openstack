@@ -1,0 +1,41 @@
+# Kubernetes-Upgrade über talosctl upgrade-k8s (aktualisiert Control-Plane und Kubelets).
+# Danach kubernetes_version in terraform.tfvars nachziehen, damit Terraform nichts zurückdreht.
+#
+#   ansible-playbook playbooks/upgrade-k8s.yml -e kubernetes_target_version=1.35.1
+- name: Kubernetes-Upgrade
+  hosts: localhost
+  gather_facts: false
+
+  tasks:
+    - name: Zielversion prüfen
+      ansible.builtin.assert:
+        that: kubernetes_target_version is defined
+        fail_msg: "Bitte -e kubernetes_target_version=<x.y.z> angeben"
+
+    - name: Temporäre talosconfig anlegen
+      ansible.builtin.tempfile:
+        state: file
+        suffix: .talosconfig
+      register: talos_tmp
+
+    - name: Upgrade ausführen
+      block:
+        - name: talosconfig schreiben
+          ansible.builtin.copy:
+            dest: "{{ talos_tmp.path }}"
+            content: "{{ talos_talosconfig }}"
+            mode: "0600"
+          no_log: true
+
+        - name: talosctl upgrade-k8s
+          ansible.builtin.command:
+            cmd: >-
+              talosctl --talosconfig {{ talos_tmp.path }} -n {{ cluster_info.controlplane_ips[0] }}
+              upgrade-k8s --to {{ kubernetes_target_version }}
+          changed_when: true
+
+      always:
+        - name: Temporäre talosconfig löschen
+          ansible.builtin.file:
+            path: "{{ talos_tmp.path }}"
+            state: absent

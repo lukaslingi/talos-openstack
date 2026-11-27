@@ -1,0 +1,5 @@
+# Umbenennen in *.yaml, wenn der OpenStack Cloud Controller Manager (und Cinder-CSI)
+# eingesetzt werden soll. Den CCM anschließend per Helm/GitOps ausrollen.
+cluster:
+  externalCloudProvider:
+    enabled: true

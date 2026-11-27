@@ -1,0 +1,77 @@
+# Woodpecker-Pipeline für Talos auf OpenStack
+#
+#   Pull Request      -> lint + terraform plan
+#   Push auf main     -> terraform apply + Configs (Vault) committen + Add-ons
+#   Manuell           -> beliebiges Playbook, gesteuert über Variablen:
+#                          PLAYBOOK       infra | addons | upgrade-talos | upgrade-k8s
+#                          PLAYBOOK_ARGS  z. B. "-e tf_action=apply" oder "-e kubernetes_target_version=1.35.1"
+#                          TF_ENV         Umgebung (Default: prod)
+#
+# Einziges Woodpecker-Secret: ansible_vault_password (alle anderen Secrets liegen in Ansible Vault).
+
+when:
+  - event: pull_request
+  - event: push
+    branch: main
+    path:
+      exclude:
+        - "ansible/inventories/*/group_vars/all/cluster_info.yml"
+        - "ansible/inventories/*/group_vars/all/cluster_secrets.yml"
+        - "**/*.md"
+  - event: manual
+
+variables:
+  - &ci_image registry.example.com/infra/talos-ci:2026.11
+
+steps:
+  - name: lint
+    image: *ci_image
+    commands:
+      - ci/check-vault.sh
+      - terraform -chdir=terraform fmt -check -recursive
+    when:
+      - event: [pull_request, push, manual]
+
+  - name: plan
+    image: *ci_image
+    environment:
+      ANSIBLE_VAULT_PASSWORD:
+        from_secret: ansible_vault_password
+    commands:
+      - ci/run.sh infra -e tf_action=plan
+    when:
+      - event: pull_request
+
+  - name: apply
+    image: *ci_image
+    environment:
+      ANSIBLE_VAULT_PASSWORD:
+        from_secret: ansible_vault_password
+    commands:
+      - ci/run.sh infra -e tf_action=apply
+    when:
+      - event: push
+        branch: main
+
+  - name: addons
+    image: *ci_image
+    environment:
+      ANSIBLE_VAULT_PASSWORD:
+        from_secret: ansible_vault_password
+    commands:
+      # cluster_secrets.yml wurde im Schritt "apply" im Workspace aktualisiert
+      - ci/run.sh addons
+    when:
+      - event: push
+        branch: main
+
+  - name: manual
+    image: *ci_image
+    environment:
+      ANSIBLE_VAULT_PASSWORD:
+        from_secret: ansible_vault_password
+    commands:
+      # $$ = Auswertung erst zur Laufzeit in der Shell, nicht durch Woodpecker
+      - ci/run.sh "$${PLAYBOOK:-infra}" $${PLAYBOOK_ARGS:-}
+    when:
+      - event: manual
